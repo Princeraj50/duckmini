@@ -1,11 +1,14 @@
 ---
-<<<<<<< HEAD
 title: Duckmini Robotics API
 emoji: 🤖
 colorFrom: red
 colorTo: gray
-sdk: docker
-app_port: 7860
+sdk: gradio
+sdk_version: 6.32.0
+python_version: '3.12'
+app_file: app.py
+pinned: false
+license: mit
 ---
 
 # Duckmini
@@ -123,18 +126,4 @@ The visual gait is kinematic rather than an actuated, contact-driven walking sim
 - The in-room camera uses an elevated tracking view (`distance=5.4`, `azimuth=135`, `elevation=-40`); low perimeter walls and knee hinges are intentional for visibility.
 - Last verified on 2026-11-14: all 6 Python tests pass with `python -B -m unittest discover -s tests -v`; `npm run build` succeeds. The contact test checks that a forward walk moves the red ball while the blue ball stays in place.
 - Start FastAPI on `127.0.0.1:7860` and Vite on `127.0.0.1:5173` using the local-run instructions above. The Vite development proxy supplies the API token server-side; do not move it into a `VITE_` variable.
-=======
-title: Duckmini
-emoji: ⚡
-colorFrom: pink
-colorTo: red
-sdk: gradio
-sdk_version: 6.32.0
-python_version: '3.12'
-app_file: app.py
-pinned: false
-license: mit
----
 
-Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
->>>>>>> e7473a4c1e4930b08f58bf14902fcb027a9b48c6
