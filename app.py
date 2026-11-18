@@ -10,4 +10,4 @@ with gr.Blocks() as demo:
         "a virtual MuJoCo room. Gemini and webcam vision are optional."
     )
 
-app = gr.mount_gradio_app(demo, fastapi_app, path="/")
+app = gr.mount_gradio_app(fastapi_app, demo, path="/")
