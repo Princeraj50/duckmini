@@ -1,0 +1,11 @@
+.env
+**/.env
+.git
+**/__pycache__
+**/*.py[cod]
+frontend
+models/*.zip
+!models/duckmini_biped_ppo.zip
+recordings
+tests
+artifacts

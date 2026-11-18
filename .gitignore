@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+models/*.zip
+!models/duckmini_biped_ppo.zip
+artifacts/
+frontend/node_modules/
+frontend/dist/
+training_log.txt
+*.log
+*.zip
+*.pt
+*.h5"training_log.txt" 
