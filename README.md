@@ -81,13 +81,15 @@ The simulation runs safely with a deterministic command-to-action fallback when 
 
 ## Deploy the backend to Hugging Face Spaces
 
-1. Create a new Space using the **Docker** SDK and push this repository.
+1. Use the **Gradio** SDK with **ZeroGPU** hardware. ZeroGPU is available to eligible free personal accounts; Hugging Face requires a verified email and an account older than 30 days.
 2. Add these Space secrets/variables:
    - `GEMINI_API_KEY` — a newly generated Gemini API key.
    - `DUCKMINI_API_TOKEN` — a long random token shared with the Vercel server-side proxy.
    - `CORS_ALLOW_ORIGINS` — comma-separated exact frontend origins, for example `https://your-site.vercel.app,https://www.example.com`.
    - `DUCKMINI_PPO_PATH` — optional path to a compatible biped PPO checkpoint included in the container.
-3. The root `Dockerfile` installs `backend/requirements.txt`, selects headless OSMesa rendering, and runs Uvicorn on port `7860`.
+3. The Space metadata selects `app.py`, which mounts the FastAPI backend in Gradio. `requirements.txt` installs the Gradio SDK dependencies, including `spaces` for the optional PPO inference function. Without a PPO checkpoint, the policy is skipped and the simulation continues using the command-to-action fallback.
+
+ZeroGPU only provides a GPU while the decorated PPO inference function runs; MuJoCo rendering and the rest of the backend remain CPU workloads. The Dockerfile is for a separate Docker deployment and does not provide ZeroGPU support.
 
 Do not upload `.env` or expose `DUCKMINI_API_TOKEN` in frontend build variables. The Space refuses to start without an API token when running in Hugging Face.
 
