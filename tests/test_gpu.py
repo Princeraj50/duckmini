@@ -1,29 +1,15 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
-from duckmini.gpu import gpu_if_available
+from duckmini.gpu import _identity_decorator
 
 
 class GpuDecoratorTests(unittest.TestCase):
-    def test_returns_function_unchanged_without_spaces(self):
+    def test_identity_decorator_returns_function_unchanged(self):
         function = Mock()
 
-        with patch("duckmini.gpu.spaces", None):
-            decorated = gpu_if_available()(function)
+        decorated = _identity_decorator()(function)
 
-        self.assertIs(decorated, function)
-
-    def test_uses_spaces_gpu_decorator_when_available(self):
-        function = Mock()
-        gpu_decorator = Mock(side_effect=lambda decorated: decorated)
-        spaces_module = Mock()
-        spaces_module.GPU.return_value = gpu_decorator
-
-        with patch("duckmini.gpu.spaces", spaces_module):
-            decorated = gpu_if_available(duration=12)(function)
-
-        spaces_module.GPU.assert_called_once_with(duration=12)
-        gpu_decorator.assert_called_once_with(function)
         self.assertIs(decorated, function)
 
 

@@ -4,9 +4,14 @@ except ImportError:
     spaces = None
 
 
-def gpu_if_available(duration=60):
-    def decorator(fn):
-        if spaces is not None and hasattr(spaces, "GPU"):
-            return spaces.GPU(duration=duration)(fn)
+def _identity_decorator(duration=60):
+    def wrapper(fn):
         return fn
-    return decorator
+    return wrapper
+
+
+gpu = (
+    spaces.GPU
+    if spaces is not None and hasattr(spaces, "GPU")
+    else _identity_decorator
+)
