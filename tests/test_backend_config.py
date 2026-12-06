@@ -35,6 +35,7 @@ class BackendConfigTests(unittest.TestCase):
     def test_backend_does_not_load_optional_camera_or_gemini_modules(self):
         self.assertNotIn("duckmini.vision.camera", sys.modules)
         self.assertNotIn("duckmini.vision.gemini_vision", sys.modules)
+        self.assertNotIn("duckmini.simulation.train", sys.modules)
 
     def test_local_api_token_and_cors_origins_have_defaults(self):
         with patch.dict(os.environ, {}, clear=True):
