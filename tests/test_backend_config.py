@@ -20,6 +20,7 @@ class BackendConfigTests(unittest.TestCase):
             {
                 "/api/status",
                 "/api/room/command",
+                "/api/room/reset",
                 "/api/room/frame",
                 "/api/room/physics",
             }.issubset(routes)
@@ -57,6 +58,29 @@ class BackendConfigTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["steps_remaining"], 43)
+        self.assertEqual(response.json()["image"], "anBlZy1mcmFtZQ==")
+
+    def test_room_reset_returns_reset_frame(self):
+        decision = {
+            "command": "reset",
+            "reason": "The robot and room returned to their default positions.",
+        }
+        with patch("backend.main.DuckminiWebController") as controller_factory:
+            controller_factory.return_value.reset_room.return_value = (
+                decision,
+                b"jpeg-frame",
+            )
+            with TestClient(app) as client:
+                response = client.post(
+                    "/api/room/reset",
+                    headers={
+                        "Authorization": "Bearer local-dev-token",
+                        "Origin": "https://duckmini.vercel.app",
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["decision"], decision)
         self.assertEqual(response.json()["image"], "anBlZy1mcmFtZQ==")
 
     def test_backend_does_not_load_optional_camera_or_gemini_modules(self):

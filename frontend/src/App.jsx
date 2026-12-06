@@ -159,6 +159,47 @@ export default function App() {
     }
   }
 
+  async function resetRoom() {
+    if (!apiReady) return;
+    if (voiceRecognitionRef.current) {
+      const recognition = voiceRecognitionRef.current;
+      voiceRecognitionRef.current = null;
+      recognition.onresult = null;
+      recognition.stop();
+      setVoiceListening(false);
+    }
+
+    const sequence = ++requestSequenceRef.current;
+    busyRef.current = true;
+    setBusy(true);
+    updateActionStatus("Resetting the virtual room", "busy");
+    setSimulationStatus("Returning the robot and room to their default positions.");
+
+    try {
+      const response = await fetchApi("/api/room/reset", { method: "POST" });
+      const result = await readJson(response);
+      if (requestSequenceRef.current !== sequence) return;
+
+      setDecision({
+        command: result.decision.command.replace(/_/g, " ").toUpperCase(),
+        reason: result.decision.reason,
+      });
+      if (!result.image) throw new Error("Backend returned no reset room image.");
+      setSimulationImage(imageUrlFromBase64(result.image));
+      setSimulationStatus("Robot and room returned to their default positions.");
+      busyRef.current = false;
+      setBusy(false);
+      updateActionStatus("Room reset", "complete");
+    } catch (error) {
+      if (requestSequenceRef.current === sequence) {
+        busyRef.current = false;
+        setBusy(false);
+        updateActionStatus(error.message || "The room could not be reset.");
+        setSimulationStatus("The room could not be reset.");
+      }
+    }
+  }
+
   async function sendCommand(command) {
     const isStop = command === "stop";
     if (!apiReady || (!isStop && busyRef.current)) return;
@@ -440,6 +481,7 @@ export default function App() {
               <button className="command-button" type="button" disabled={!canMove} onClick={() => void sendCommand("look_around")}><span>◎</span> Look around</button>
               <button className="command-button" type="button" disabled={!canMove} onClick={beginVoiceCommand}><span>◖</span>{voiceListening ? "Listening…" : "Voice command"}</button>
               <button className="command-button command-stop" type="button" disabled={!apiReady} onClick={() => void sendCommand("stop")}><span>■</span> Stop</button>
+              <button className="command-button command-reset" type="button" disabled={!apiReady} onClick={() => void resetRoom()}><span>↻</span> Reset room</button>
             </div>
             <p className="media-note">Voice commands use browser speech recognition and map to the same room controls.</p>
           </div>

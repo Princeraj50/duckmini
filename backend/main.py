@@ -187,6 +187,22 @@ def room_command(
     }
 
 
+@app.post("/api/room/reset")
+def reset_room(request: Request) -> dict[str, object]:
+    _require_api_access(request)
+    _require_browser_origin(request)
+    try:
+        decision, frame = _controller(request).reset_room()
+    except (RuntimeError, ValueError, IndexError) as exc:
+        logger.exception("Could not reset the virtual Duckmini room")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {
+        "decision": decision,
+        "simulation": "MuJoCo virtual 3D room",
+        "image": base64.b64encode(frame).decode("ascii") if frame else "",
+    }
+
+
 @app.get("/api/room/frame")
 def get_room_frame(request: Request) -> Response:
     _require_api_access(request)

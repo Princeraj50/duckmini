@@ -280,6 +280,8 @@ button { font: inherit; }
 .command-button:disabled { opacity: .4; cursor: not-allowed; }
 .command-button.command-stop { border-color: rgba(243, 49, 64, .34); color: #ff9aa1; }
 .command-button.command-stop > span { background: rgba(243, 49, 64, .15); }
+.command-button.command-reset { border-color: rgba(107, 141, 255, .35); color: #bdcaff; }
+.command-button.command-reset > span { background: rgba(107, 141, 255, .14); color: #91aaff; }
 .decision-card { display: flex; flex-direction: column; justify-content: space-between; min-height: 151px; }
 .decision-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #85838e; font-size: 8px; font-weight: 600; letter-spacing: .1em; }
 .decision-top #decision-command { color: #f37881; }

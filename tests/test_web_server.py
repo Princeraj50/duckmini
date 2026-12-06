@@ -129,6 +129,31 @@ class DuckminiWebServerTests(unittest.TestCase):
             self.assertEqual(rendered.shape, (240, 320, 3))
         self.assertEqual(controller.remaining_steps, 0)
 
+    def test_room_reset_restores_default_pose_and_stops_motion(self):
+        controller = DuckminiWebController()
+        self.addCleanup(controller.close)
+
+        initial_qpos = controller.env.data.qpos.copy()
+        controller.set_room_friction(0.75)
+        controller.submit_room_command("walk_forward")
+        controller.next_room_frame()
+        self.assertGreater(float(controller.env.data.qpos[0]), 0.0)
+        self.assertGreater(controller.remaining_steps, 0)
+
+        decision, frame_bytes = controller.reset_room()
+        frame = cv2.imdecode(
+            np.frombuffer(frame_bytes, dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+
+        np.testing.assert_allclose(controller.env.data.qpos, initial_qpos)
+        np.testing.assert_allclose(controller.env.data.qvel, 0.0)
+        self.assertEqual(controller.remaining_steps, 0)
+        self.assertEqual(controller.env.ball_ground_friction, 0.75)
+        self.assertEqual(decision["command"], "reset")
+        self.assertIsNotNone(frame)
+        self.assertEqual(frame.shape, (240, 320, 3))
+
     def test_colored_balls_are_named_free_joints_for_future_training(self):
         controller = DuckminiWebController()
         self.addCleanup(controller.close)

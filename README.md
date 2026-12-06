@@ -53,6 +53,7 @@ python -m unittest discover -s tests
 - `GET /health` — public liveness check.
 - `GET /api/status` — room status without initializing MuJoCo.
 - `POST /api/room/command` — execute the first portion of a validated movement command and return its room image plus remaining steps.
+- `POST /api/room/reset` — stop motion and restore the robot and room objects to their default positions.
 - `GET /api/room/frame` — advance the command and return the next rendered keyframe.
 - `POST /api/room/physics` — set the ball-ground friction coefficient.
 

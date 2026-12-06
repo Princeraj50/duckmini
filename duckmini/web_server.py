@@ -90,6 +90,22 @@ class DuckminiWebController:
         ).result()
         return decision, frame, remaining
 
+    def reset_room(self) -> tuple[dict[str, str], bytes]:
+        self._ensure_env()
+        with self.lock:
+            self._command_sequence += 1
+            self.action = COMMAND_ACTIONS["stop"].copy()
+            self.decision = {
+                "command": "reset",
+                "reason": "The robot and room returned to their default positions.",
+            }
+            self.remaining_steps = 0
+            decision = self.decision.copy()
+        frame = self.simulation_thread.submit(
+            self._reset_room_and_render
+        ).result()
+        return decision, frame
+
     def set_room_friction(self, coefficient: float) -> float:
         env = self._ensure_env()
         return self.simulation_thread.submit(
@@ -130,6 +146,10 @@ class DuckminiWebController:
             self.env.advance_ball_physics()
 
         return self._render_room_frame()
+
+    def _reset_room_and_render(self) -> bytes:
+        self.observation, _ = self.env.reset()
+        return self._render_room_frame()[0]
 
     def _render_room_frame(self) -> tuple[bytes, bool, int]:
         with self.lock:
