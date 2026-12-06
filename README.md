@@ -52,9 +52,8 @@ python -m unittest discover -s tests
 
 - `GET /health` — public liveness check.
 - `GET /api/status` — room status without initializing MuJoCo.
-- `POST /api/room/command` — submit a validated room movement command.
+- `POST /api/room/command` — execute a validated movement command and return the updated room image.
 - `GET /api/room/frame` — return the next rendered room frame.
-- `GET /api/room/frames?count=8` — return up to eight sequential frames per request for smoother playback.
 - `POST /api/room/physics` — set the ball-ground friction coefficient.
 
 The room API requires a bearer token and an allowed browser origin. Generated OpenAPI and documentation endpoints are disabled to keep startup and memory use low on Render's free instance.
@@ -68,7 +67,7 @@ The room API requires a bearer token and an allowed browser origin. Generated Op
 
 The backend requires `DUCKMINI_API_TOKEN` and `CORS_ALLOW_ORIGINS` on Render. Do not commit credentials or expose the token through a `VITE_` variable.
 
-The MuJoCo model and 480x360 renderer are initialized only when the room is first requested. The renderer is reused for subsequent frames.
+The MuJoCo model and 320x240 renderer are initialized only when the room is first requested. The renderer is reused for subsequent frames.
 
 ## Deploy the frontend to Vercel
 
@@ -83,4 +82,4 @@ The MuJoCo model and 480x360 renderer are initialized only when the room is firs
 
 ## Simulation details
 
-The robot uses a kinematic gait while free-joint balls use MuJoCo contact and floor physics. The red ball sits in the forward lane; blue and yellow balls are offset as distractors. The room renderer uses an elevated tracking view and runs at 480x360. Movement playback fetches frames in small batches to reduce request latency. The simulation does not control physical hardware.
+The robot uses a kinematic gait while free-joint balls use MuJoCo contact and floor physics. The red ball sits in the forward lane; blue and yellow balls are offset as distractors. The room renderer uses an elevated tracking view and runs at 320x240. Each command advances the simulation and renders one updated frame to avoid slow per-frame network polling. The simulation does not control physical hardware.

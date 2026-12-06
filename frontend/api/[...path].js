@@ -37,10 +37,7 @@ export default async function handler(request, response) {
     return;
   }
 
-  const upstreamUrl = new URL(`${apiUrl.replace(/\/$/, "")}/api/${route}`);
-  requestUrl.searchParams.forEach((value, key) => {
-    if (key !== "path") upstreamUrl.searchParams.append(key, value);
-  });
+  const upstreamUrl = `${apiUrl.replace(/\/$/, "")}/api/${route}`;
   const headers = {
     Authorization: `Bearer ${apiToken}`,
     "Content-Type": request.headers["content-type"] || "application/json",

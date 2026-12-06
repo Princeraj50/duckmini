@@ -5,7 +5,6 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, ""
 const apiUrl = (path) => `${API_BASE_URL}${path}`;
 const API_TIMEOUT_MS = 12000;
 const DEFAULT_BALL_GROUND_FRICTION = 0.6;
-const ROOM_FRAME_BATCH_SIZE = 8;
 
 function fetchApi(path, options = {}) {
   return fetch(apiUrl(path), {
@@ -62,7 +61,7 @@ export default function App() {
   const [decision, setDecision] = useState({ command: "WAITING", reason: "Choose an action to move in the virtual room." });
   const [actionStatus, setActionStatus] = useState("Simulation idle");
   const [actionState, setActionState] = useState("");
-  const [simulationStatus, setSimulationStatus] = useState("3D room loaded. Walk into the red ball to roll it; blue and yellow are side-lane distractors.");
+  const [simulationStatus, setSimulationStatus] = useState("Loading the MuJoCo room and robot setup…");
   const [simulationImage, setSimulationImage] = useState("");
   const [ballFriction, setBallFriction] = useState(DEFAULT_BALL_GROUND_FRICTION);
   const [frictionStatus, setFrictionStatus] = useState("Default friction is applied.");
@@ -90,17 +89,25 @@ export default function App() {
         setApiReady(true);
         setServiceStatus(`${status.simulation || "Duckmini backend"} connected`);
         setSimulationStatus("Loading the MuJoCo room…");
-        try {
-          const response = await fetchApi("/api/room/frame", { cache: "no-store" });
-          if (!response.ok) await readJson(response);
-          const image = await response.blob();
-          if (!active) return;
-          setSimulationImage(URL.createObjectURL(image));
-          setSimulationStatus("Room ready. Walk into the red ball to roll it; blue and yellow are side-lane distractors.");
-        } catch (error) {
-          if (!active) return;
-          setSimulationStatus(`Room preview unavailable: ${error.message}`);
+        let lastError;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            const response = await fetchApi("/api/room/frame", { cache: "no-store" });
+            if (!response.ok) await readJson(response);
+            const image = await response.blob();
+            if (image.size === 0) throw new Error("Backend returned an empty room frame.");
+            if (!active) return;
+            setSimulationImage(URL.createObjectURL(image));
+            setSimulationStatus("Room ready. Walk into the red ball to roll it; blue and yellow are side-lane distractors.");
+            return;
+          } catch (error) {
+            lastError = error;
+            if (attempt < 2) {
+              await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
+            }
+          }
         }
+        if (active) setSimulationStatus(`Room preview unavailable: ${lastError.message}`);
       } catch (error) {
         if (!active) return;
         setApiReady(false);
@@ -151,43 +158,6 @@ export default function App() {
     }
   }
 
-  async function pollSimulation(sequence) {
-    let active = true;
-    let renderedFrames = 0;
-    while (active && requestSequenceRef.current === sequence) {
-      const batch = await readJson(
-        await fetchApi(`/api/room/frames?count=${ROOM_FRAME_BATCH_SIZE}`, {
-          cache: "no-store",
-        }),
-      );
-      if (!Array.isArray(batch.frames) || batch.frames.length === 0) {
-        throw new Error("Backend returned no room frames.");
-      }
-
-      for (const frame of batch.frames) {
-        if (requestSequenceRef.current !== sequence) return;
-        setSimulationImage(imageUrlFromBase64(frame.image));
-        renderedFrames += 1;
-        active = frame.active;
-        if (active) {
-          if (frame.remaining_steps > 0) {
-            updateActionStatus("Duckmini is moving in simulation", "busy");
-          } else {
-            updateActionStatus("Ball is moving independently after impact", "busy");
-            setSimulationStatus("The robot has stopped; the ball continues under ground friction.");
-            busyRef.current = false;
-            setBusy(false);
-          }
-          await new Promise((resolve) => setTimeout(resolve, 33));
-        }
-        if (!active) break;
-      }
-    }
-    if (requestSequenceRef.current === sequence) {
-      setSimulationStatus(`Rendered ${renderedFrames} virtual-room frame${renderedFrames === 1 ? "" : "s"}.`);
-    }
-  }
-
   async function sendCommand(command) {
     const isStop = command === "stop";
     if (!apiReady || (!isStop && busyRef.current)) return;
@@ -200,8 +170,8 @@ export default function App() {
     }
 
     const sequence = ++requestSequenceRef.current;
-    busyRef.current = !isStop;
-    setBusy(!isStop);
+    busyRef.current = true;
+    setBusy(true);
     updateActionStatus(isStop ? "Stopping virtual robot" : "Executing room command", "busy");
     setSimulationStatus(isStop ? "Stopping the robot in the virtual room." : "Moving the robot directly in the MuJoCo room.");
 
@@ -218,14 +188,13 @@ export default function App() {
         command: result.decision.command.replace(/_/g, " ").toUpperCase(),
         reason: result.decision.reason,
       });
-      busyRef.current = result.simulation_frames > 0;
-      setBusy(busyRef.current);
-      if (result.simulation_frames > 0) {
-        updateActionStatus("Rendering the MuJoCo virtual room", "busy");
-        await pollSimulation(sequence);
-      } else {
-        setSimulationStatus("Robot stopped in the virtual room.");
-      }
+      if (!result.image) throw new Error("Backend returned no updated room image.");
+      setSimulationImage(imageUrlFromBase64(result.image));
+      setSimulationStatus(
+        isStop
+          ? "Robot stopped in the virtual room."
+          : "Movement completed in the MuJoCo room.",
+      );
       if (requestSequenceRef.current === sequence) {
         busyRef.current = false;
         setBusy(false);
@@ -426,7 +395,7 @@ export default function App() {
                 {simulationImage ? (
                   <img className="room-render" src={simulationImage} alt="Duckmini moving inside the virtual MuJoCo room" />
                 ) : (
-                  <div className="media-placeholder"><span className="placeholder-eye" aria-hidden="true">◉</span><span>Choose a command to render the room</span></div>
+                  <div className="media-placeholder"><span className="placeholder-eye" aria-hidden="true">◉</span><span>Loading the MuJoCo room and robot setup…</span></div>
                 )}
               </div>
               <p className="media-note">{simulationStatus}</p>

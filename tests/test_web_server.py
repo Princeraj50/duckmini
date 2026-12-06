@@ -41,7 +41,7 @@ class DuckminiWebServerTests(unittest.TestCase):
         self.assertTrue(active)
         self.assertEqual(remaining, 49)
         self.assertIsNotNone(rendered)
-        self.assertEqual(rendered.shape, (360, 480, 3))
+        self.assertEqual(rendered.shape, (240, 320, 3))
 
         def count_visible_scene_pixels():
             renderer = controller.env._renderer
@@ -99,18 +99,21 @@ class DuckminiWebServerTests(unittest.TestCase):
             0.1,
         )
 
-    def test_room_frame_batches_advance_multiple_frames_and_enforce_bounds(self):
+    def test_execute_room_command_returns_final_rendered_room(self):
         controller = DuckminiWebController()
         self.addCleanup(controller.close)
-        controller.submit_room_command("walk_forward")
 
-        frames = controller.next_room_frames(3)
+        decision, rendered_bytes = controller.execute_room_command("walk_forward")
+        rendered = cv2.imdecode(
+            np.frombuffer(rendered_bytes, dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
 
-        self.assertEqual(len(frames), 3)
-        self.assertEqual([frame[2] for frame in frames], [49, 48, 47])
-        self.assertTrue(all(frame[1] for frame in frames))
-        with self.assertRaisesRegex(ValueError, "1 to 8"):
-            controller.next_room_frames(9)
+        self.assertEqual(decision["command"], "walk_forward")
+        self.assertEqual(controller.remaining_steps, 0)
+        self.assertGreater(float(controller.env.data.qpos[0]), 0.0)
+        self.assertIsNotNone(rendered)
+        self.assertEqual(rendered.shape, (240, 320, 3))
 
     def test_colored_balls_are_named_free_joints_for_future_training(self):
         controller = DuckminiWebController()
