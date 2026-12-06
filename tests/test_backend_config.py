@@ -3,6 +3,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
 from backend.main import app, _configured_api_token, _configured_origins
 
 
@@ -31,6 +33,31 @@ class BackendConfigTests(unittest.TestCase):
                 "/api/simulation/step",
             }.isdisjoint(routes)
         )
+
+    def test_room_command_returns_steps_remaining_for_keyframe_playback(self):
+        decision = {
+            "command": "walk_forward",
+            "reason": "Executing directly in the virtual MuJoCo room.",
+        }
+        with patch("backend.main.DuckminiWebController") as controller_factory:
+            controller_factory.return_value.execute_room_command.return_value = (
+                decision,
+                b"jpeg-frame",
+                43,
+            )
+            with TestClient(app) as client:
+                response = client.post(
+                    "/api/room/command",
+                    headers={
+                        "Authorization": "Bearer local-dev-token",
+                        "Origin": "https://duckmini.vercel.app",
+                    },
+                    json={"command": "walk_forward"},
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["steps_remaining"], 43)
+        self.assertEqual(response.json()["image"], "anBlZy1mcmFtZQ==")
 
     def test_backend_does_not_load_optional_camera_or_gemini_modules(self):
         self.assertNotIn("duckmini.vision.camera", sys.modules)

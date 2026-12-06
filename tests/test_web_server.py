@@ -39,7 +39,7 @@ class DuckminiWebServerTests(unittest.TestCase):
         self.assertEqual(frames, 50)
         self.assertGreater(float(controller.env.data.qpos[0]), 0.0)
         self.assertTrue(active)
-        self.assertEqual(remaining, 49)
+        self.assertEqual(remaining, 43)
         self.assertIsNotNone(rendered)
         self.assertEqual(rendered.shape, (240, 320, 3))
 
@@ -89,7 +89,8 @@ class DuckminiWebServerTests(unittest.TestCase):
         self.assertTrue(all(count > 100 for count in visible_ball_pixels))
 
         controller.submit_room_command("turn_left")
-        controller.next_room_frame()
+        while controller.remaining_steps > 0:
+            controller.next_room_frame()
         self.assertGreater(float(controller.env.data.qpos[6]), 0.0)
         self.assertGreater(
             max(
@@ -99,21 +100,34 @@ class DuckminiWebServerTests(unittest.TestCase):
             0.1,
         )
 
-    def test_execute_room_command_returns_final_rendered_room(self):
+    def test_execute_room_command_returns_eight_rendered_keyframes(self):
         controller = DuckminiWebController()
         self.addCleanup(controller.close)
 
-        decision, rendered_bytes = controller.execute_room_command("walk_forward")
-        rendered = cv2.imdecode(
-            np.frombuffer(rendered_bytes, dtype=np.uint8),
-            cv2.IMREAD_COLOR,
+        decision, rendered_bytes, remaining = controller.execute_room_command(
+            "walk_forward"
         )
 
         self.assertEqual(decision["command"], "walk_forward")
-        self.assertEqual(controller.remaining_steps, 0)
+        self.assertEqual(remaining, 43)
         self.assertGreater(float(controller.env.data.qpos[0]), 0.0)
-        self.assertIsNotNone(rendered)
-        self.assertEqual(rendered.shape, (240, 320, 3))
+        first_frame = cv2.imdecode(
+            np.frombuffer(rendered_bytes, dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        self.assertIsNotNone(first_frame)
+        self.assertEqual(first_frame.shape, (240, 320, 3))
+
+        for expected_remaining in (36, 29, 22, 15, 8, 1, 0):
+            rendered_bytes, _, remaining = controller.next_room_frame()
+            rendered = cv2.imdecode(
+                np.frombuffer(rendered_bytes, dtype=np.uint8),
+                cv2.IMREAD_COLOR,
+            )
+            self.assertEqual(remaining, expected_remaining)
+            self.assertIsNotNone(rendered)
+            self.assertEqual(rendered.shape, (240, 320, 3))
+        self.assertEqual(controller.remaining_steps, 0)
 
     def test_colored_balls_are_named_free_joints_for_future_training(self):
         controller = DuckminiWebController()

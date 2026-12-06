@@ -52,8 +52,8 @@ python -m unittest discover -s tests
 
 - `GET /health` — public liveness check.
 - `GET /api/status` — room status without initializing MuJoCo.
-- `POST /api/room/command` — execute a validated movement command and return the updated room image.
-- `GET /api/room/frame` — return the next rendered room frame.
+- `POST /api/room/command` — execute the first portion of a validated movement command and return its room image plus remaining steps.
+- `GET /api/room/frame` — advance the command and return the next rendered keyframe.
 - `POST /api/room/physics` — set the ball-ground friction coefficient.
 
 The room API requires a bearer token and an allowed browser origin. Generated OpenAPI and documentation endpoints are disabled to keep startup and memory use low on Render's free instance.
@@ -82,4 +82,4 @@ The MuJoCo model and 320x240 renderer are initialized only when the room is firs
 
 ## Simulation details
 
-The robot uses a kinematic gait while free-joint balls use MuJoCo contact and floor physics. The red ball sits in the forward lane; blue and yellow balls are offset as distractors. The room renderer uses an elevated tracking view and runs at 320x240. Each command advances the simulation and renders one updated frame to avoid slow per-frame network polling. The simulation does not control physical hardware.
+The robot uses a kinematic gait while free-joint balls use MuJoCo contact and floor physics. The red ball sits in the forward lane; blue and yellow balls are offset as distractors. The room renderer uses an elevated tracking view and runs at 320x240. Each 50-step command is shown in eight real MuJoCo keyframes; the frontend requests each frame separately to stay within the serverless proxy timeout. A bundled default-room image appears immediately while the live backend connects. The simulation does not control physical hardware.

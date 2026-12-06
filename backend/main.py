@@ -173,7 +173,8 @@ def room_command(
     _require_api_access(request)
     _require_browser_origin(request)
     try:
-        decision, frame = _controller(request).execute_room_command(
+        controller = _controller(request)
+        decision, frame, steps_remaining = controller.execute_room_command(
             payload.command
         )
     except ValueError as exc:
@@ -182,6 +183,7 @@ def room_command(
         "decision": decision,
         "simulation": "MuJoCo virtual 3D room",
         "image": base64.b64encode(frame).decode("ascii") if frame else "",
+        "steps_remaining": steps_remaining,
     }
 
 

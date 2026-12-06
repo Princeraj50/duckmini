@@ -5,6 +5,7 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, ""
 const apiUrl = (path) => `${API_BASE_URL}${path}`;
 const API_TIMEOUT_MS = 12000;
 const DEFAULT_BALL_GROUND_FRICTION = 0.6;
+const DEFAULT_ROOM_IMAGE = "/room-default.jpg";
 
 function fetchApi(path, options = {}) {
   return fetch(apiUrl(path), {
@@ -61,8 +62,8 @@ export default function App() {
   const [decision, setDecision] = useState({ command: "WAITING", reason: "Choose an action to move in the virtual room." });
   const [actionStatus, setActionStatus] = useState("Simulation idle");
   const [actionState, setActionState] = useState("");
-  const [simulationStatus, setSimulationStatus] = useState("Loading the MuJoCo room and robot setup…");
-  const [simulationImage, setSimulationImage] = useState("");
+  const [simulationStatus, setSimulationStatus] = useState("Showing the default room position while connecting to MuJoCo…");
+  const [simulationImage, setSimulationImage] = useState(DEFAULT_ROOM_IMAGE);
   const [ballFriction, setBallFriction] = useState(DEFAULT_BALL_GROUND_FRICTION);
   const [frictionStatus, setFrictionStatus] = useState("Default friction is applied.");
 
@@ -88,7 +89,7 @@ export default function App() {
         if (!active) return;
         setApiReady(true);
         setServiceStatus(`${status.simulation || "Duckmini backend"} connected`);
-        setSimulationStatus("Loading the MuJoCo room…");
+        setSimulationStatus("Refreshing the live MuJoCo room…");
         let lastError;
         for (let attempt = 0; attempt < 3; attempt += 1) {
           try {
@@ -131,7 +132,7 @@ export default function App() {
   }, [statusRetry]);
 
   useEffect(() => {
-    if (!simulationImage) return undefined;
+    if (!simulationImage.startsWith("blob:")) return undefined;
     return () => URL.revokeObjectURL(simulationImage);
   }, [simulationImage]);
 
@@ -190,6 +191,34 @@ export default function App() {
       });
       if (!result.image) throw new Error("Backend returned no updated room image.");
       setSimulationImage(imageUrlFromBase64(result.image));
+      let stepsRemaining = Number(result.steps_remaining);
+      if (!Number.isInteger(stepsRemaining) || stepsRemaining < 0) {
+        throw new Error("Backend returned an invalid room animation state.");
+      }
+
+      while (stepsRemaining > 0) {
+        setSimulationStatus("Rendering the next MuJoCo motion frame…");
+        const frameResponse = await fetchApi("/api/room/frame", {
+          cache: "no-store",
+        });
+        if (!frameResponse.ok) await readJson(frameResponse);
+        const frame = await frameResponse.blob();
+        if (frame.size === 0) throw new Error("Backend returned an empty room frame.");
+        const remainingHeader = frameResponse.headers.get("x-steps-remaining");
+        const nextStepsRemaining = Number(remainingHeader);
+        if (
+          remainingHeader === null
+          || !Number.isInteger(nextStepsRemaining)
+          || nextStepsRemaining < 0
+          || nextStepsRemaining >= stepsRemaining
+        ) {
+          throw new Error("Backend returned an invalid room animation frame.");
+        }
+        if (requestSequenceRef.current !== sequence) return;
+        setSimulationImage(URL.createObjectURL(frame));
+        stepsRemaining = nextStepsRemaining;
+      }
+
       setSimulationStatus(
         isStop
           ? "Robot stopped in the virtual room."
@@ -393,7 +422,7 @@ export default function App() {
               <div className="control-card-heading"><div><span className="control-step">01</span><h3>Virtual 3D room</h3></div><span className="control-tag simulation-tag">MUJOCO</span></div>
               <div className="control-media room-media">
                 {simulationImage ? (
-                  <img className="room-render" src={simulationImage} alt="Duckmini moving inside the virtual MuJoCo room" />
+                  <img className="room-render" src={simulationImage} alt="Duckmini inside the virtual MuJoCo room" />
                 ) : (
                   <div className="media-placeholder"><span className="placeholder-eye" aria-hidden="true">◉</span><span>Loading the MuJoCo room and robot setup…</span></div>
                 )}
