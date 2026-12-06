@@ -10,6 +10,4 @@ services:
       - key: DUCKMINI_API_TOKEN
         generateValue: true
       - key: CORS_ALLOW_ORIGINS
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
+        value: https://duckmini.vercel.app

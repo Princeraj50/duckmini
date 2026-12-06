@@ -1,10 +1,12 @@
 export const config = {
-  maxDuration: 60,
+  maxDuration: 15,
 };
 
+const UPSTREAM_TIMEOUT_MS = 8000;
+
 export default async function handler(request, response) {
-  const apiUrl = process.env.DUCKMINI_API_URL;
-  const apiToken = process.env.DUCKMINI_API_TOKEN;
+  const apiUrl = (process.env.DUCKMINI_API_URL || "").trim().replace(/\/+$/, "");
+  const apiToken = (process.env.DUCKMINI_API_TOKEN || "").trim();
   if (!apiUrl || !apiToken) {
     response.status(503).json({ detail: "Duckmini API proxy is not configured." });
     return;
@@ -15,9 +17,10 @@ export default async function handler(request, response) {
     return;
   }
 
-  let pathParts = Array.isArray(request.query.path)
-    ? request.query.path
-    : [request.query.path].filter(Boolean);
+  const requestedPath = request.query?.path;
+  let pathParts = Array.isArray(requestedPath)
+    ? requestedPath
+    : [requestedPath].filter(Boolean);
   if (pathParts.length === 0) {
     const requestUrl = new URL(request.url, `https://${request.headers.host || "localhost"}`);
     if (requestUrl.pathname.startsWith("/api/")) {
@@ -51,7 +54,17 @@ export default async function handler(request, response) {
       body: request.method === "POST"
         ? JSON.stringify(request.body ?? {})
         : undefined,
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
+    if (!upstream.ok && upstream.status >= 500) {
+      const timedOut = upstream.status === 504;
+      response.status(timedOut ? 504 : 502).json({
+        detail: timedOut
+          ? "Render timed out while processing this request. Retry in a moment."
+          : "Render could not complete this request. Check the backend service logs.",
+      });
+      return;
+    }
     const contentType = upstream.headers.get("content-type") || "application/json";
     response.status(upstream.status);
     response.setHeader("Content-Type", contentType);
@@ -63,6 +76,11 @@ export default async function handler(request, response) {
     response.send(Buffer.from(await upstream.arrayBuffer()));
   } catch (error) {
     console.error("Duckmini API proxy request failed:", error);
-    response.status(502).json({ detail: "Duckmini API is unavailable." });
+    const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+    response.status(timedOut ? 504 : 502).json({
+      detail: timedOut
+        ? "Duckmini backend did not respond within 8 seconds. Retry in a moment."
+        : "Duckmini backend is unavailable. Check the Render service status.",
+    });
   }
 }

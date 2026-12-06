@@ -17,6 +17,8 @@ MAX_BALL_GROUND_FRICTION = 1.0
 BALL_RESTITUTION_COEFFICIENT = 0.1
 BALL_RADIUS = 0.18
 BALL_KINETIC_ENERGY_THRESHOLD = 1e-5
+ROOM_RENDER_WIDTH = 480
+ROOM_RENDER_HEIGHT = 360
 ROOM_OBSTACLES = (
     (-2.65, 2.55, 0.70, 0.45),
     (1.80, 2.70, 0.86, 0.46),
@@ -361,7 +363,11 @@ class DuckMiniEnv(gym.Env):
 
         if self.render_mode == "rgb_array":
             if self._renderer is None:
-                self._renderer = mujoco.Renderer(self.model, height=600, width=900)
+                self._renderer = mujoco.Renderer(
+                    self.model,
+                    height=ROOM_RENDER_HEIGHT,
+                    width=ROOM_RENDER_WIDTH,
+                )
                 self._render_camera = mujoco.MjvCamera()
                 mujoco.mjv_defaultCamera(self._render_camera)
                 self._render_camera.type = mujoco.mjtCamera.mjCAMERA_TRACKING

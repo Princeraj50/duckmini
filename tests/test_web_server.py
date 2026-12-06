@@ -1,11 +1,4 @@
-import base64
-import json
-import threading
 import unittest
-import urllib.error
-import urllib.request
-from http.server import ThreadingHTTPServer
-from unittest.mock import Mock
 
 import cv2
 import mujoco
@@ -16,26 +9,23 @@ from duckmini.simulation.duckmini_env import (
     MAX_BALL_GROUND_FRICTION,
     MIN_BALL_GROUND_FRICTION,
 )
-from duckmini.web_server import (
-    DuckminiWebController,
-    decode_camera_image,
-    make_request_handler,
-)
+from duckmini.web_server import DuckminiWebController
 
 
 class DuckminiWebServerTests(unittest.TestCase):
-    def test_decode_camera_image_rejects_invalid_data(self):
-        with self.assertRaisesRegex(ValueError, "required"):
-            decode_camera_image("")
-        with self.assertRaisesRegex(ValueError, "invalid"):
-            decode_camera_image("data:image/jpeg;base64,not-base64!")
-
-    def test_room_command_moves_and_renders_without_gemini_or_camera(self):
+    def test_status_does_not_initialize_mujoco_environment(self):
         controller = DuckminiWebController()
         self.addCleanup(controller.close)
-        controller.reasoner.reason = Mock(
-            side_effect=AssertionError("Room movement must not call Gemini.")
-        )
+
+        status = controller.status()
+
+        self.assertTrue(status["ready"])
+        self.assertFalse(status["simulation_initialized"])
+        self.assertIsNone(controller._env)
+
+    def test_room_command_moves_and_renders_in_the_fixed_room(self):
+        controller = DuckminiWebController()
+        self.addCleanup(controller.close)
 
         decision, frames = controller.submit_room_command("walk_forward")
         rendered_bytes, active, remaining = controller.next_room_frame()
@@ -45,13 +35,13 @@ class DuckminiWebServerTests(unittest.TestCase):
         )
 
         self.assertEqual(decision["command"], "walk_forward")
-        self.assertIn("Gemini are not required", decision["reason"])
+        self.assertIn("virtual MuJoCo room", decision["reason"])
         self.assertEqual(frames, 50)
         self.assertGreater(float(controller.env.data.qpos[0]), 0.0)
         self.assertTrue(active)
         self.assertEqual(remaining, 49)
         self.assertIsNotNone(rendered)
-        self.assertEqual(rendered.shape, (600, 900, 3))
+        self.assertEqual(rendered.shape, (360, 480, 3))
 
         def count_visible_scene_pixels():
             renderer = controller.env._renderer
@@ -267,72 +257,6 @@ class DuckminiWebServerTests(unittest.TestCase):
         self.assertLessEqual(float(controller.env.data.qpos[0]), 3.43)
         self.assertTrue(info["blocked"])
         self.assertEqual(info["forward_speed"], 0.0)
-
-    def test_same_origin_stop_renders_composite_across_http_threads(self):
-        controller = DuckminiWebController()
-        server = ThreadingHTTPServer(
-            ("127.0.0.1", 0),
-            make_request_handler(controller),
-        )
-        server.daemon_threads = True
-        server_thread = threading.Thread(target=server.serve_forever)
-        server_thread.start()
-
-        def cleanup_server():
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
-            controller.close()
-
-        self.addCleanup(cleanup_server)
-        base_url = f"http://127.0.0.1:{server.server_port}"
-
-        wrong_host = urllib.request.Request(
-            f"{base_url}/api/status",
-            headers={"Host": "not-local.example"},
-        )
-        with self.assertRaises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(wrong_host, timeout=10)
-        self.assertEqual(error.exception.code, 403)
-        error.exception.close()
-
-        untrusted_frame = urllib.request.Request(f"{base_url}/api/frame")
-        with self.assertRaises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(untrusted_frame, timeout=10)
-        self.assertEqual(error.exception.code, 403)
-        error.exception.close()
-
-        camera_frame = np.full((240, 320, 3), (70, 90, 110), dtype=np.uint8)
-        encoded_ok, encoded = cv2.imencode(".jpg", camera_frame)
-        self.assertTrue(encoded_ok)
-        image_data = "data:image/jpeg;base64," + base64.b64encode(encoded).decode("ascii")
-        payload = json.dumps({"command": "stop", "image": image_data}).encode("utf-8")
-        command = urllib.request.Request(
-            f"{base_url}/api/command",
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "Origin": base_url,
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(command, timeout=30) as response:
-            decision = json.load(response)
-        self.assertEqual(decision["decision"]["command"], "stop")
-
-        frame_request = urllib.request.Request(
-            f"{base_url}/api/frame",
-            headers={"Sec-Fetch-Site": "same-origin"},
-        )
-        with urllib.request.urlopen(frame_request, timeout=30) as response:
-            self.assertEqual(response.headers.get_content_type(), "image/jpeg")
-            rendered = cv2.imdecode(
-                np.frombuffer(response.read(), dtype=np.uint8),
-                cv2.IMREAD_COLOR,
-            )
-        self.assertIsNotNone(rendered)
-        self.assertEqual(rendered.shape, camera_frame.shape)
-
 
 if __name__ == "__main__":
     unittest.main()

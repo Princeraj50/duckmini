@@ -1,17 +1,51 @@
 import os
+import sys
 import unittest
 from unittest.mock import patch
 
-from backend.main import _configured_api_token, _configured_origins
+from backend.main import app, _configured_api_token, _configured_origins
 
 
 class BackendConfigTests(unittest.TestCase):
+    def test_openapi_and_docs_are_disabled(self):
+        self.assertIsNone(app.openapi_url)
+        self.assertIsNone(app.docs_url)
+        self.assertIsNone(app.redoc_url)
+
+    def test_api_exposes_room_routes_without_camera_or_audio_routes(self):
+        routes = {route.path for route in app.routes}
+        self.assertTrue(
+            {
+                "/api/status",
+                "/api/room/command",
+                "/api/room/frame",
+                "/api/room/physics",
+            }.issubset(routes)
+        )
+        self.assertTrue(
+            {
+                "/api/command",
+                "/api/voice",
+                "/api/voice/transcribe",
+                "/api/frame",
+                "/api/simulation/step",
+            }.isdisjoint(routes)
+        )
+
+    def test_backend_does_not_load_optional_camera_or_gemini_modules(self):
+        self.assertNotIn("duckmini.vision.camera", sys.modules)
+        self.assertNotIn("duckmini.vision.gemini_vision", sys.modules)
+
     def test_local_api_token_and_cors_origins_have_defaults(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(_configured_api_token(), "local-dev-token")
             self.assertEqual(
                 _configured_origins(),
-                {"http://127.0.0.1:5173", "http://localhost:5173"},
+                {
+                    "https://duckmini.vercel.app",
+                    "http://127.0.0.1:5173",
+                    "http://localhost:5173",
+                },
             )
 
     def test_render_requires_an_explicit_api_token(self):
@@ -23,6 +57,14 @@ class BackendConfigTests(unittest.TestCase):
         with patch.dict(os.environ, {"RENDER": "true"}, clear=True):
             with self.assertRaisesRegex(RuntimeError, "CORS_ALLOW_ORIGINS"):
                 _configured_origins()
+
+    def test_vercel_origin_is_allowed_even_when_render_variable_has_localhost(self):
+        with patch.dict(
+            os.environ,
+            {"RENDER": "true", "CORS_ALLOW_ORIGINS": "http://localhost:5173"},
+            clear=True,
+        ):
+            self.assertIn("https://duckmini.vercel.app", _configured_origins())
 
 
 if __name__ == "__main__":

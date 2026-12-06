@@ -3,7 +3,15 @@ import "../styles.css";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 const apiUrl = (path) => `${API_BASE_URL}${path}`;
+const API_TIMEOUT_MS = 12000;
 const DEFAULT_BALL_GROUND_FRICTION = 0.6;
+
+function fetchApi(path, options = {}) {
+  return fetch(apiUrl(path), {
+    ...options,
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+}
 
 function commandFromTranscript(transcript) {
   const text = transcript.toLowerCase();
@@ -17,9 +25,20 @@ function commandFromTranscript(transcript) {
 }
 
 async function readJson(response) {
-  const payload = await response.json();
+  let payload = {};
+  const body = await response.text();
+  if (body) {
+    try {
+      payload = JSON.parse(body);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      if (response.ok) throw new Error("Backend returned an invalid JSON response.");
+    }
+  }
   if (!response.ok) {
-    throw new Error(payload.detail || payload.error || `Request failed with HTTP ${response.status}.`);
+    throw new Error(
+      payload.detail || payload.error || `Backend request failed with HTTP ${response.status}.`,
+    );
   }
   return payload;
 }
@@ -28,22 +47,19 @@ export default function App() {
   const [lightTheme, setLightTheme] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [apiReady, setApiReady] = useState(false);
-  const [serviceStatus, setServiceStatus] = useState("Connecting to local simulator…");
-  const [cameraStatus, setCameraStatus] = useState("OFFLINE");
-  const [cameraLive, setCameraLive] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(true);
+  const [statusRetry, setStatusRetry] = useState(0);
+  const [serviceStatus, setServiceStatus] = useState("Connecting to Render backend…");
   const [busy, setBusy] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
-  const [decision, setDecision] = useState({ command: "WAITING", reason: "Choose an action to move in the virtual room. Gemini and the webcam are optional." });
+  const [decision, setDecision] = useState({ command: "WAITING", reason: "Choose an action to move in the virtual room." });
   const [actionStatus, setActionStatus] = useState("Simulation idle");
   const [actionState, setActionState] = useState("");
   const [simulationStatus, setSimulationStatus] = useState("3D room loaded. Walk into the red ball to roll it; blue and yellow are side-lane distractors.");
   const [simulationImage, setSimulationImage] = useState("");
-  const [view, setView] = useState("room");
   const [ballFriction, setBallFriction] = useState(DEFAULT_BALL_GROUND_FRICTION);
   const [frictionStatus, setFrictionStatus] = useState("Default friction is applied.");
 
-  const cameraVideoRef = useRef(null);
-  const cameraStreamRef = useRef(null);
   const voiceRecognitionRef = useRef(null);
   const requestSequenceRef = useRef(0);
   const busyRef = useRef(false);
@@ -55,47 +71,42 @@ export default function App() {
   }, [lightTheme]);
 
   useEffect(() => {
-    if (view === "webcam") {
-      enableCamera();
-    } else {
-      disconnectCamera();
-    }
-  }, [view]);
-
-  useEffect(() => {
     let active = true;
-    fetch(apiUrl("/api/status"), { cache: "no-store" })
-      .then(readJson)
-      .then((status) => {
+    const connect = async () => {
+      setCheckingStatus(true);
+      setServiceStatus(statusRetry === 0 ? "Connecting to Render backend…" : "Reconnecting to Render backend…");
+      try {
+        const status = await readJson(
+          await fetchApi("/api/status", { cache: "no-store" }),
+        );
         if (!active) return;
         setApiReady(true);
-        setServiceStatus(`${status.simulation || "Local simulator"} connected`);
-        fetch(apiUrl("/api/room/frame"), { cache: "no-store" })
-          .then(async (response) => {
-            if (!response.ok) await readJson(response);
-            return response.blob();
-          })
-          .then((image) => {
-            if (!active) return;
-            setSimulationImage(URL.createObjectURL(image));
-            setSimulationStatus("Room ready. Walk into the red ball to roll it; blue and yellow are side-lane distractors.");
-          })
-          .catch((error) => {
-            if (!active) return;
-            setSimulationStatus(`Room preview unavailable: ${error.message}`);
-          });
-      })
-      .catch((error) => {
+        setServiceStatus(`${status.simulation || "Duckmini backend"} connected`);
+        setSimulationStatus("Loading the MuJoCo room…");
+        try {
+          const response = await fetchApi("/api/room/frame", { cache: "no-store" });
+          if (!response.ok) await readJson(response);
+          const image = await response.blob();
+          if (!active) return;
+          setSimulationImage(URL.createObjectURL(image));
+          setSimulationStatus("Room ready. Walk into the red ball to roll it; blue and yellow are side-lane distractors.");
+        } catch (error) {
+          if (!active) return;
+          setSimulationStatus(`Room preview unavailable: ${error.message}`);
+        }
+      } catch (error) {
         if (!active) return;
-        setServiceStatus("Start the Duckmini FastAPI backend to enable controls");
+        setApiReady(false);
+        setServiceStatus(`Backend unavailable: ${error.message}`);
         setActionStatus(error.message);
-      });
+      } finally {
+        if (active) setCheckingStatus(false);
+      }
+    };
+    void connect();
 
     return () => {
       active = false;
-      if (cameraStreamRef.current) {
-        cameraStreamRef.current.getTracks().forEach((track) => track.stop());
-      }
       if (voiceRecognitionRef.current) {
         voiceRecognitionRef.current.onresult = null;
         voiceRecognitionRef.current.onend = null;
@@ -103,7 +114,7 @@ export default function App() {
         voiceRecognitionRef.current = null;
       }
     };
-  }, []);
+  }, [statusRetry]);
 
   useEffect(() => {
     if (!simulationImage) return undefined;
@@ -118,7 +129,7 @@ export default function App() {
   async function applyBallFriction() {
     setFrictionStatus("Applying ball-ground friction…");
     try {
-      const response = await fetch(apiUrl("/api/room/physics"), {
+      const response = await fetchApi("/api/room/physics", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ friction_coefficient: ballFriction }),
@@ -133,50 +144,11 @@ export default function App() {
     }
   }
 
-  async function enableCamera() {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraStatus("UNAVAILABLE");
-      updateActionStatus("This browser does not support webcam access.");
-      return;
-    }
-
-    setCameraStatus("CONNECTING");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { width: { ideal: 640 }, height: { ideal: 480 } },
-      });
-      cameraStreamRef.current = stream;
-      const video = cameraVideoRef.current;
-      video.srcObject = stream;
-      await video.play();
-      setCameraLive(true);
-      setCameraStatus("LIVE");
-      setSimulationStatus("Webcam preview is optional and does not control room movement.");
-      updateActionStatus("Camera ready", "complete");
-    } catch (error) {
-      cameraStreamRef.current = null;
-      setCameraLive(false);
-      setCameraStatus("CAMERA ERROR");
-      updateActionStatus(error.message || "Unable to access the webcam.");
-    }
-  }
-
-  function disconnectCamera() {
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
-    }
-    cameraStreamRef.current = null;
-    if (cameraVideoRef.current) cameraVideoRef.current.srcObject = null;
-    setCameraLive(false);
-    setCameraStatus("OFFLINE");
-  }
-
   async function pollSimulation(sequence) {
     let active = true;
     let renderedFrames = 0;
     while (active && requestSequenceRef.current === sequence) {
-      const response = await fetch(apiUrl("/api/room/frame"), { cache: "no-store" });
+      const response = await fetchApi("/api/room/frame", { cache: "no-store" });
       if (!response.ok) await readJson(response);
       const image = await response.blob();
       if (requestSequenceRef.current !== sequence) return;
@@ -217,10 +189,10 @@ export default function App() {
     busyRef.current = !isStop;
     setBusy(!isStop);
     updateActionStatus(isStop ? "Stopping virtual robot" : "Executing room command", "busy");
-    setSimulationStatus(isStop ? "Stopping the robot in the virtual room." : "Moving the robot directly in MuJoCo; no Gemini request is sent.");
+    setSimulationStatus(isStop ? "Stopping the robot in the virtual room." : "Moving the robot directly in the MuJoCo room.");
 
     try {
-      const response = await fetch(apiUrl("/api/room/command"), {
+      const response = await fetchApi("/api/room/command", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ command }),
@@ -347,10 +319,10 @@ export default function App() {
       <section className="hero" id="home">
         <div className="hero-copy">
           <div className="eyebrow"><span className="status-dot" /> AUTONOMY, BUILT TO MOVE</div>
-          <h1>Smarter AI.<br />Safer <span>motion.</span></h1>
+          <h1>Direct control.<br />Safer <span>motion.</span></h1>
           <p className="hero-description">
             Meet Duckmini: direct movement commands bring a two-legged humanoid to life inside
-            a virtual MuJoCo room. Gemini and webcam vision are optional.
+            a fixed virtual MuJoCo room.
           </p>
           <div className="hero-actions">
             <a className="button button-primary" href="#control">Open live controls <span aria-hidden="true">→</span></a>
@@ -359,7 +331,7 @@ export default function App() {
           <div className="hero-footnote"><span className="pulse-ring"><span /></span><span>Built for simulation first. Designed for the real world.</span></div>
         </div>
 
-        <div className="hero-visual" aria-label="Illustration of the Duckmini robot and its autonomy systems">
+        <div className="hero-visual" aria-label="Illustration of the Duckmini robot in a simulated room">
           <div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit orbit-three" />
           <article className="float-panel analytics-panel">
             <div className="panel-top"><span>GAIT ANALYTICS</span><span className="live-label">LIVE</span></div>
@@ -370,19 +342,19 @@ export default function App() {
             </svg>
           </article>
           <article className="float-panel vision-panel">
-            <div className="panel-top"><span>VISION</span><span className="vision-status"><i /> SCANNING</span></div>
+            <div className="panel-top"><span>ROOM STATE</span><span className="vision-status"><i /> SIMULATED</span></div>
             <div className="vision-radar"><span className="radar-sweep" /><span className="radar-target target-one" /><span className="radar-target target-two" /></div>
-            <div className="panel-caption">Environment mapping</div>
+            <div className="panel-caption">MuJoCo environment</div>
           </article>
           <article className="float-panel command-panel">
             <div className="panel-top"><span>VOICE COMMAND</span><span className="voice-wave"><i /><i /><i /><i /><i /></span></div>
-            <div className="command-text">“Find a clear path”</div>
-            <div className="command-result"><span>AI RESPONSE</span><b>Path is clear</b></div>
+            <div className="command-text">“Walk forward”</div>
+            <div className="command-result"><span>ROOM ACTION</span><b>walk_forward</b></div>
           </article>
           <article className="float-panel motion-panel">
-            <div className="panel-top"><span>MOTION POLICY</span><span>PPO</span></div>
+            <div className="panel-top"><span>ROOM PHYSICS</span><span>MuJoCo</span></div>
             <div className="motion-bars"><i /><i /><i /><i /><i /><i /><i /><i /></div>
-            <div className="panel-caption">Adaptive gait control</div>
+            <div className="panel-caption">Robot and ball motion</div>
           </article>
           <div className="platform-glow" />
           <div className="robot-stage"><div className="stage-ring stage-ring-outer" /><div className="stage-ring stage-ring-inner" /><div className="stage-core" /></div>
@@ -412,40 +384,42 @@ export default function App() {
         <div className="control-heading">
           <span className="eyebrow"><span className="status-dot" /> LOCAL SIMULATION CONSOLE</span>
           <h2 id="control-title">See it. <span>Move it.</span></h2>
-          <p>Movement commands run directly in a rendered 3D MuJoCo room. No Gemini request or webcam permission is needed.</p>
+          <p>Movement commands run directly in the fixed 3D MuJoCo room. No camera access or external reasoning service is used.</p>
         </div>
         <div className="control-toolbar">
           <div className="service-state">
             <span className={`service-light ${apiReady ? "online" : "offline"}`} />
             <span role="status">{serviceStatus}</span>
           </div>
-          <div className="camera-actions">
-            <button className="button button-primary" type="button" onClick={enableCamera} disabled={cameraLive}>Enable optional webcam</button>
-            <button className="button button-quiet" type="button" onClick={disconnectCamera} disabled={!cameraLive}>Disconnect</button>
+          <div className="connection-actions">
+            {!apiReady && (
+              <button
+                className="button button-quiet"
+                type="button"
+                onClick={() => setStatusRetry((attempt) => attempt + 1)}
+                disabled={checkingStatus}
+              >
+                {checkingStatus ? "Connecting…" : "Retry connection"}
+              </button>
+            )}
           </div>
         </div>
         <div className="control-main-layout">
-          <div className="view-toggle">
-            <label><input type="radio" name="view" value="room" checked={view === "room"} onChange={() => setView("room")} /><span>3D Room</span></label>
-            <label><input type="radio" name="view" value="webcam" checked={view === "webcam"} onChange={() => setView("webcam")} /><span>Webcam</span></label>
-          </div>
           <div className="control-preview-grid">
             <article className="control-card">
               <div className="control-card-heading"><div><span className="control-step">01</span><h3>Virtual 3D room</h3></div><span className="control-tag simulation-tag">MUJOCO</span></div>
               <div className="control-media room-media">
-                {view === "webcam" ? (
-                  <video ref={cameraVideoRef} autoPlay playsInline muted />
-                ) : simulationImage ? (
+                {simulationImage ? (
                   <img className="room-render" src={simulationImage} alt="Duckmini moving inside the virtual MuJoCo room" />
                 ) : (
                   <div className="media-placeholder"><span className="placeholder-eye" aria-hidden="true">◉</span><span>Choose a command to render the room</span></div>
                 )}
               </div>
-              <p className="media-note">{view === "webcam" ? "Webcam feed. Optional and never sent with room movement commands." : simulationStatus}</p>
+              <p className="media-note">{simulationStatus}</p>
             </article>
           </div>
           <div className="command-controls">
-            <div className="command-heading"><span className="control-step">02</span><div><h3>Choose an action</h3><p>Commands move the simulated robot directly; Gemini is bypassed.</p></div></div>
+            <div className="command-heading"><span className="control-step">02</span><div><h3>Choose an action</h3><p>Commands move the simulated robot directly in the room.</p></div></div>
             <div className="command-grid">
               <button className="command-button" type="button" disabled={!canMove} onClick={() => void sendCommand("walk_forward")}><span>↑</span> Walk forward</button>
               <button className="command-button" type="button" disabled={!canMove} onClick={() => void sendCommand("walk_backward")}><span>↓</span> Walk backward</button>
@@ -455,7 +429,7 @@ export default function App() {
               <button className="command-button" type="button" disabled={!canMove} onClick={beginVoiceCommand}><span>◖</span>{voiceListening ? "Listening…" : "Voice command"}</button>
               <button className="command-button command-stop" type="button" disabled={!apiReady} onClick={() => void sendCommand("stop")}><span>■</span> Stop</button>
             </div>
-            <p className="media-note">Voice uses browser speech recognition. The Python backend also exposes sounddevice/wave capture for a microphone connected to the host.</p>
+            <p className="media-note">Voice commands use browser speech recognition and map to the same room controls.</p>
           </div>
           <aside className="decision-card" aria-live="polite">
             <div className="decision-top"><span>ROOM COMMAND</span><span id="decision-command">{decision.command}</span></div>
@@ -484,25 +458,25 @@ export default function App() {
             <p className="physics-status" role="status">{frictionStatus}</p>
           </div>
         </div>
-        <p className="control-disclaimer">Duckmini uses a kinematic gait with MuJoCo ball collisions in a virtual room. It does not control physical hardware; webcam vision is an optional preview only.</p>
+        <p className="control-disclaimer">Duckmini uses a kinematic gait with MuJoCo ball collisions in a fixed virtual room. It does not access a webcam or control physical hardware.</p>
       </section>
 
       <section className="capabilities" id="capabilities" aria-label="Duckmini capabilities">
-        <a className="capability-card featured-card" href="#system"><span className="cap-icon icon-red">✳</span><span className="card-arrow">↗</span><h2>Learned locomotion</h2><p>Optional PPO policy execution in MuJoCo.</p></a>
-        <a className="capability-card" href="#control"><span className="cap-icon">◖</span><span className="card-arrow">↗</span><h2>Voice control</h2><p>Speak naturally. Duckmini turns intent into action.</p></a>
-        <a className="capability-card" href="#control"><span className="cap-icon">◎</span><span className="card-arrow">↗</span><h2>Visual awareness</h2><p>Understand surroundings and spot potential obstacles.</p></a>
-        <a className="capability-card" href="#system"><span className="cap-icon">⌁</span><span className="card-arrow">↗</span><h2>One control loop</h2><p>Vision, reasoning, and locomotion working together.</p></a>
+        <a className="capability-card featured-card" href="#control"><span className="cap-icon icon-red">✳</span><span className="card-arrow">↗</span><h2>Direct movement</h2><p>Choose from validated commands for the virtual robot.</p></a>
+        <a className="capability-card" href="#control"><span className="cap-icon">◖</span><span className="card-arrow">↗</span><h2>Browser voice</h2><p>Map spoken movement phrases to the same room controls.</p></a>
+        <a className="capability-card" href="#control"><span className="cap-icon">◎</span><span className="card-arrow">↗</span><h2>Room physics</h2><p>See the robot interact with simulated balls and floor friction.</p></a>
+        <a className="capability-card" href="#system"><span className="cap-icon">⌁</span><span className="card-arrow">↗</span><h2>Fixed simulation</h2><p>All actions stay inside the hardcoded MuJoCo room.</p></a>
       </section>
       <section className="technology" id="technology">
         <p>BUILT WITH OPEN ROBOTICS TOOLS</p>
-        <div className="tech-logos" aria-label="Technology stack"><span className="tech-mujoco">MuJoCo</span><span className="tech-gym">Gymnasium</span><span className="tech-sb">Stable Baselines3</span><span className="tech-gemini"><i>✳</i> Gemini</span><span className="tech-opencv">OpenCV</span></div>
+        <div className="tech-logos" aria-label="Technology stack"><span className="tech-mujoco">MuJoCo</span><span className="tech-gym">Gymnasium</span><span className="tech-opencv">OpenCV</span></div>
       </section>
       <section className="system-section" id="system">
-        <div className="system-heading"><span className="eyebrow"><span className="status-dot" /> THE DUCKMINI STACK</span><h2>One robot. <span>Three senses.</span></h2><p>From simulation to perception, each part has a clear job—and a safe way to hand off control.</p></div>
+        <div className="system-heading"><span className="eyebrow"><span className="status-dot" /> THE DUCKMINI ROOM</span><h2>One room. <span>Three steps.</span></h2><p>Every interaction stays inside the same fixed MuJoCo simulation.</p></div>
         <div className="system-flow">
-          <article><span>01</span><h3>Listen</h3><p>Voice input captures the operator's intent.</p></article><div className="flow-arrow" aria-hidden="true">→</div>
-          <article><span>02</span><h3>Understand</h3><p>Vision and reasoning assess the scene.</p></article><div className="flow-arrow" aria-hidden="true">→</div>
-          <article><span>03</span><h3>Move safely</h3><p>A validated command selects a locomotion action.</p></article>
+          <article><span>01</span><h3>Choose</h3><p>Select a movement button or speak a supported command.</p></article><div className="flow-arrow" aria-hidden="true">→</div>
+          <article><span>02</span><h3>Validate</h3><p>Only known room commands are accepted.</p></article><div className="flow-arrow" aria-hidden="true">→</div>
+          <article><span>03</span><h3>Simulate</h3><p>MuJoCo renders each action inside the virtual room.</p></article>
         </div>
       </section>
       <footer className="footer"><a className="brand" href="#home"><span className="brand-mark">D</span><span>DUCKMINI</span></a><span>Robotics, one careful step at a time.</span><a href="#home">Back to top ↑</a></footer>

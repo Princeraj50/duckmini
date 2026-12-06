@@ -3,7 +3,6 @@ from __future__ import annotations
 import hmac
 import logging
 import os
-import threading
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -12,26 +11,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from duckmini.config import CONFIG
 from duckmini.simulation.duckmini_env import (
     BALL_RESTITUTION_COEFFICIENT,
     DEFAULT_BALL_GROUND_FRICTION,
     MAX_BALL_GROUND_FRICTION,
     MIN_BALL_GROUND_FRICTION,
 )
-from duckmini.voice.audio import VoiceCommandSource
-from duckmini.web_server import (
-    MAX_REQUEST_BYTES,
-    SupersededCommandError,
-    DuckminiWebController,
-    decode_camera_image,
-)
+from duckmini.web_server import DuckminiWebController
 
 logger = logging.getLogger(__name__)
 DEFAULT_LOCAL_API_TOKEN = "local-dev-token"
 DEFAULT_CORS_ALLOW_ORIGINS = (
-    "http://127.0.0.1:5173,http://localhost:5173"
+    "https://duckmini.vercel.app,http://127.0.0.1:5173,http://localhost:5173"
 )
+MAX_REQUEST_BYTES = 16 * 1024
 CommandName = Literal[
     "walk_forward",
     "walk_backward",
@@ -46,11 +39,12 @@ def _configured_origins() -> set[str]:
     configured = os.getenv("CORS_ALLOW_ORIGINS", "").strip()
     if os.getenv("RENDER") and not configured:
         raise RuntimeError("Set CORS_ALLOW_ORIGINS in the Render environment.")
-    if not configured:
-        configured = DEFAULT_CORS_ALLOW_ORIGINS
+    origins = set(DEFAULT_CORS_ALLOW_ORIGINS.split(","))
+    if configured:
+        origins.update(configured.split(","))
     return {
         origin.strip().rstrip("/")
-        for origin in configured.split(",")
+        for origin in origins
         if origin.strip()
     }
 
@@ -67,26 +61,23 @@ def _configured_api_token() -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    api_token = _configured_api_token()
     app.state.controller = DuckminiWebController()
     try:
-        app.state.voice_source = VoiceCommandSource(
-            sample_rate_hz=CONFIG.sample_rate_hz,
-            record_seconds=CONFIG.audio_record_seconds,
-        )
-        app.state.voice_lock = threading.Lock()
         app.state.allowed_origins = _configured_origins()
-        app.state.api_token = api_token
+        app.state.api_token = _configured_api_token()
         yield
     finally:
         app.state.controller.close()
 
 
 app = FastAPI(
-    title="Duckmini Robotics API",
-    description="Local-first visual command and kinematic MuJoCo simulation API.",
+    title="Duckmini MuJoCo Room API",
+    description="Command and render the fixed MuJoCo virtual room.",
     version="1.0.0",
     lifespan=lifespan,
+    openapi_url=None,
+    docs_url=None,
+    redoc_url=None,
 )
 app.add_middleware(
     CORSMiddleware,
@@ -96,11 +87,6 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
     expose_headers=["X-Simulation-Active", "X-Steps-Remaining"],
 )
-
-
-class CommandRequest(BaseModel):
-    command: CommandName
-    image: str | None = Field(default=None, max_length=MAX_REQUEST_BYTES)
 
 
 class RoomCommandRequest(BaseModel):
@@ -113,19 +99,6 @@ class RoomPhysicsRequest(BaseModel):
         ge=MIN_BALL_GROUND_FRICTION,
         le=MAX_BALL_GROUND_FRICTION,
     )
-
-
-class VoiceCommandRequest(BaseModel):
-    transcript: str = Field(min_length=1, max_length=500)
-    image: str = Field(min_length=1, max_length=MAX_REQUEST_BYTES)
-
-
-class VoiceCaptureRequest(BaseModel):
-    seconds: int = Field(default=7, ge=1, le=10)
-
-
-class SimulationStepRequest(BaseModel):
-    steps: int = Field(default=1, ge=1, le=10)
 
 
 @app.middleware("http")
@@ -142,7 +115,7 @@ async def limit_request_size(request: Request, call_next):
         if request_size > MAX_REQUEST_BYTES:
             return JSONResponse(
                 status_code=413,
-                content={"detail": "Request body exceeds the 4 MB limit."},
+                content={"detail": "Request body exceeds the 16 KB limit."},
             )
     return await call_next(request)
 
@@ -174,99 +147,28 @@ def _require_api_access(request: Request) -> None:
         or not separator
         or not hmac.compare_digest(supplied_token.strip(), expected_token)
     ):
-        raise HTTPException(status_code=401, detail="A valid Duckmini API token is required.")
+        raise HTTPException(
+            status_code=401,
+            detail="A valid Duckmini API token is required.",
+        )
 
 
 def _controller(request: Request) -> DuckminiWebController:
     return request.app.state.controller
 
 
-def _decode_image(image_data: str | None):
-    try:
-        return decode_camera_image(image_data) if image_data else None
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-def _submit_command(
-    controller: DuckminiWebController,
-    command: str,
-    image_data: str | None,
-    *,
-    allow_natural_language: bool = False,
-) -> dict[str, object]:
-    frame = _decode_image(image_data)
-    try:
-        decision, simulation_frames = controller.submit_command(
-            command,
-            frame,
-            allow_natural_language=allow_natural_language,
-        )
-    except SupersededCommandError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except (RuntimeError, IndexError) as exc:
-        logger.exception("Could not process a Duckmini command")
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    return {
-        "decision": decision,
-        "simulation_frames": simulation_frames,
-        "simulation": "kinematic MuJoCo preview",
-    }
-
-
-def _frame_response(
-    controller: DuckminiWebController,
-    step_count: int = 1,
-) -> Response:
-    try:
-        frame, active, remaining = b"", False, 0
-        for _ in range(step_count):
-            frame, active, remaining = controller.next_frame()
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except (RuntimeError, IndexError) as exc:
-        logger.exception("Could not render a Duckmini simulation frame")
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    return Response(
-        content=frame,
-        media_type="image/jpeg",
-        headers={
-            "Cache-Control": "no-store",
-            "X-Simulation-Active": str(active).lower(),
-            "X-Steps-Remaining": str(remaining),
-        },
-    )
-
-
-def _room_frame_response(controller: DuckminiWebController) -> Response:
-    try:
-        frame, active, remaining = controller.next_room_frame()
-    except (RuntimeError, ValueError, IndexError) as exc:
-        logger.exception("Could not render the virtual Duckmini room")
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    return Response(
-        content=frame,
-        media_type="image/jpeg",
-        headers={
-            "Cache-Control": "no-store",
-            "X-Simulation-Active": str(active).lower(),
-            "X-Steps-Remaining": str(remaining),
-        },
-    )
-
-
 @app.get("/api/status")
 def get_status(request: Request) -> dict[str, object]:
+    _require_api_access(request)
+    _require_browser_origin(request)
     return _controller(request).status()
 
 
 @app.post("/api/room/command")
-def room_command(request: Request, payload: RoomCommandRequest) -> dict[str, object]:
+def room_command(
+    request: Request,
+    payload: RoomCommandRequest,
+) -> dict[str, object]:
     _require_api_access(request)
     _require_browser_origin(request)
     try:
@@ -286,7 +188,22 @@ def room_command(request: Request, payload: RoomCommandRequest) -> dict[str, obj
 def get_room_frame(request: Request) -> Response:
     _require_api_access(request)
     _require_browser_origin(request)
-    return _room_frame_response(_controller(request))
+    controller = _controller(request)
+    try:
+        frame, active, remaining = controller.next_room_frame()
+    except (RuntimeError, ValueError, IndexError) as exc:
+        logger.exception("Could not render the virtual Duckmini room")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return Response(
+        content=frame,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Simulation-Active": str(active).lower(),
+            "X-Steps-Remaining": str(remaining),
+        },
+    )
 
 
 @app.post("/api/room/physics")
@@ -306,69 +223,6 @@ def set_room_physics(
         "friction_coefficient": friction,
         "restitution_coefficient": BALL_RESTITUTION_COEFFICIENT,
     }
-
-
-@app.post("/api/command")
-def command(request: Request, payload: CommandRequest) -> dict[str, object]:
-    _require_api_access(request)
-    _require_browser_origin(request)
-    return _submit_command(
-        _controller(request),
-        payload.command,
-        payload.image,
-    )
-
-
-@app.post("/api/voice")
-def voice_command(request: Request, payload: VoiceCommandRequest) -> dict[str, object]:
-    _require_api_access(request)
-    _require_browser_origin(request)
-    result = _submit_command(
-        _controller(request),
-        payload.transcript.strip(),
-        payload.image,
-        allow_natural_language=True,
-    )
-    result["transcript"] = payload.transcript.strip()
-    return result
-
-
-@app.post("/api/voice/transcribe")
-def transcribe_server_microphone(
-    request: Request,
-    payload: VoiceCaptureRequest,
-) -> dict[str, str]:
-    _require_api_access(request)
-    _require_browser_origin(request)
-    voice_source: VoiceCommandSource = request.app.state.voice_source
-    with request.app.state.voice_lock:
-        transcript = voice_source.listen(seconds=payload.seconds)
-    if not transcript:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "No voice transcript was captured. Check the Python host microphone "
-                "and speech-recognition connectivity."
-            ),
-        )
-    return {"transcript": transcript}
-
-
-@app.post("/api/simulation/step")
-def simulation_step(
-    request: Request,
-    payload: SimulationStepRequest,
-) -> Response:
-    _require_api_access(request)
-    _require_browser_origin(request)
-    return _frame_response(_controller(request), payload.steps)
-
-
-@app.get("/api/frame")
-def get_simulation_frame(request: Request) -> Response:
-    _require_api_access(request)
-    _require_browser_origin(request)
-    return _frame_response(_controller(request))
 
 
 @app.get("/health")
