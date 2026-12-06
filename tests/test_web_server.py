@@ -99,6 +99,19 @@ class DuckminiWebServerTests(unittest.TestCase):
             0.1,
         )
 
+    def test_room_frame_batches_advance_multiple_frames_and_enforce_bounds(self):
+        controller = DuckminiWebController()
+        self.addCleanup(controller.close)
+        controller.submit_room_command("walk_forward")
+
+        frames = controller.next_room_frames(3)
+
+        self.assertEqual(len(frames), 3)
+        self.assertEqual([frame[2] for frame in frames], [49, 48, 47])
+        self.assertTrue(all(frame[1] for frame in frames))
+        with self.assertRaisesRegex(ValueError, "1 to 8"):
+            controller.next_room_frames(9)
+
     def test_colored_balls_are_named_free_joints_for_future_training(self):
         controller = DuckminiWebController()
         self.addCleanup(controller.close)

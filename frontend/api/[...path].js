@@ -17,12 +17,12 @@ export default async function handler(request, response) {
     return;
   }
 
+  const requestUrl = new URL(request.url, `https://${request.headers.host || "localhost"}`);
   const requestedPath = request.query?.path;
   let pathParts = Array.isArray(requestedPath)
     ? requestedPath
     : [requestedPath].filter(Boolean);
   if (pathParts.length === 0) {
-    const requestUrl = new URL(request.url, `https://${request.headers.host || "localhost"}`);
     if (requestUrl.pathname.startsWith("/api/")) {
       pathParts = requestUrl.pathname
         .slice("/api/".length)
@@ -37,7 +37,10 @@ export default async function handler(request, response) {
     return;
   }
 
-  const upstreamUrl = `${apiUrl.replace(/\/$/, "")}/api/${route}`;
+  const upstreamUrl = new URL(`${apiUrl.replace(/\/$/, "")}/api/${route}`);
+  requestUrl.searchParams.forEach((value, key) => {
+    if (key !== "path") upstreamUrl.searchParams.append(key, value);
+  });
   const headers = {
     Authorization: `Bearer ${apiToken}`,
     "Content-Type": request.headers["content-type"] || "application/json",

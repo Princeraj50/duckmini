@@ -5,6 +5,7 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, ""
 const apiUrl = (path) => `${API_BASE_URL}${path}`;
 const API_TIMEOUT_MS = 12000;
 const DEFAULT_BALL_GROUND_FRICTION = 0.6;
+const ROOM_FRAME_BATCH_SIZE = 8;
 
 function fetchApi(path, options = {}) {
   return fetch(apiUrl(path), {
@@ -41,6 +42,12 @@ async function readJson(response) {
     );
   }
   return payload;
+}
+
+function imageUrlFromBase64(encodedImage) {
+  const binary = atob(encodedImage);
+  const imageBytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  return URL.createObjectURL(new Blob([imageBytes], { type: "image/jpeg" }));
 }
 
 export default function App() {
@@ -148,25 +155,32 @@ export default function App() {
     let active = true;
     let renderedFrames = 0;
     while (active && requestSequenceRef.current === sequence) {
-      const response = await fetchApi("/api/room/frame", { cache: "no-store" });
-      if (!response.ok) await readJson(response);
-      const image = await response.blob();
-      if (requestSequenceRef.current !== sequence) return;
-      setSimulationImage(URL.createObjectURL(image));
-      renderedFrames += 1;
-      active = response.headers.get("X-Simulation-Active") === "true";
-      if (active) {
-        const robotStepsRemaining = Number(response.headers.get("X-Steps-Remaining") || 0);
-        if (robotStepsRemaining > 0) {
-          updateActionStatus("Duckmini is moving in simulation", "busy");
-        } else {
-          // Ball is moving independently; allow new commands while ball coasts
-          updateActionStatus("Ball is moving independently after impact", "busy");
-          setSimulationStatus("The robot has stopped; the ball continues under ground friction.");
-          busyRef.current = false;
-          setBusy(false);
+      const batch = await readJson(
+        await fetchApi(`/api/room/frames?count=${ROOM_FRAME_BATCH_SIZE}`, {
+          cache: "no-store",
+        }),
+      );
+      if (!Array.isArray(batch.frames) || batch.frames.length === 0) {
+        throw new Error("Backend returned no room frames.");
+      }
+
+      for (const frame of batch.frames) {
+        if (requestSequenceRef.current !== sequence) return;
+        setSimulationImage(imageUrlFromBase64(frame.image));
+        renderedFrames += 1;
+        active = frame.active;
+        if (active) {
+          if (frame.remaining_steps > 0) {
+            updateActionStatus("Duckmini is moving in simulation", "busy");
+          } else {
+            updateActionStatus("Ball is moving independently after impact", "busy");
+            setSimulationStatus("The robot has stopped; the ball continues under ground friction.");
+            busyRef.current = false;
+            setBusy(false);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 33));
         }
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (!active) break;
       }
     }
     if (requestSequenceRef.current === sequence) {

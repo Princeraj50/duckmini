@@ -19,6 +19,7 @@ class BackendConfigTests(unittest.TestCase):
                 "/api/status",
                 "/api/room/command",
                 "/api/room/frame",
+                "/api/room/frames",
                 "/api/room/physics",
             }.issubset(routes)
         )

@@ -11,6 +11,7 @@ from duckmini.utils.safety import VALID_COMMANDS
 from duckmini.vision.overlay import annotate_robot_vision
 
 ROOM_SIMULATION_FRAMES_PER_COMMAND = 50
+MAX_ROOM_FRAME_BATCH = 8
 COMMAND_ACTIONS = {
     "walk_forward": np.array([1.0, 0.0, 0.0], dtype=np.float32),
     "walk_backward": np.array([-1.0, 0.0, 0.0], dtype=np.float32),
@@ -33,6 +34,7 @@ class DuckminiWebController:
         self.observation: np.ndarray | None = None
         self.action = COMMAND_ACTIONS["stop"].copy()
         self.decision = {"command": "stop", "reason": "Waiting for a room command."}
+        self._command_sequence = 0
         self.remaining_steps = 0
         self.ball_physics_active = False
 
@@ -55,6 +57,7 @@ class DuckminiWebController:
             raise ValueError(f"Unsupported command: {command}")
 
         with self.lock:
+            self._command_sequence += 1
             self.action = COMMAND_ACTIONS[normalized_command].copy()
             self.decision = {
                 "command": normalized_command,
@@ -75,37 +78,67 @@ class DuckminiWebController:
 
     def set_room_friction(self, coefficient: float) -> float:
         env = self._ensure_env()
-        with self.lock:
-            return self.simulation_thread.submit(
-                env.set_ball_ground_friction,
-                coefficient,
-            ).result()
+        return self.simulation_thread.submit(
+            env.set_ball_ground_friction,
+            coefficient,
+        ).result()
 
     def next_room_frame(self) -> tuple[bytes, bool, int]:
         self._ensure_env()
-        with self.lock:
-            return self.simulation_thread.submit(
-                self._advance_and_render_room_locked
-            ).result()
+        return self.simulation_thread.submit(
+            self._advance_and_render_room_frame
+        ).result()
 
-    def _advance_and_render_room_locked(self) -> tuple[bytes, bool, int]:
-        if self.remaining_steps > 0:
-            self.observation, _, terminated, truncated, _ = self.env.step(self.action)
-            self.remaining_steps -= 1
+    def next_room_frames(self, count: int) -> list[tuple[bytes, bool, int]]:
+        if not 1 <= count <= MAX_ROOM_FRAME_BATCH:
+            raise ValueError(
+                f"Room frame batches must contain 1 to {MAX_ROOM_FRAME_BATCH} frames."
+            )
+        self._ensure_env()
+        return self.simulation_thread.submit(
+            self._advance_and_render_room_batch,
+            count,
+        ).result()
+
+    def _advance_and_render_room_batch(
+        self,
+        count: int,
+    ) -> list[tuple[bytes, bool, int]]:
+        frames = []
+        for _ in range(count):
+            frame = self._advance_and_render_room_frame()
+            frames.append(frame)
+            if not frame[1]:
+                break
+        return frames
+
+    def _advance_and_render_room_frame(self) -> tuple[bytes, bool, int]:
+        with self.lock:
+            command_sequence = self._command_sequence
+            action = self.action.copy()
+            decision = self.decision.copy()
+            should_step_robot = self.remaining_steps > 0
+            if should_step_robot:
+                self.remaining_steps -= 1
+
+        if should_step_robot:
+            self.observation, _, terminated, truncated, _ = self.env.step(action)
             if terminated or truncated:
                 self.observation, _ = self.env.reset()
-                self.remaining_steps = 0
+                with self.lock:
+                    if self._command_sequence == command_sequence:
+                        self.remaining_steps = 0
         else:
             self.env.advance_ball_physics()
 
-        self.ball_physics_active = self.env.balls_have_kinetic_energy()
+        ball_physics_active = self.env.balls_have_kinetic_energy()
         rendered = self.env.render()
         if rendered is None:
             raise RuntimeError("The virtual room renderer did not return an image.")
 
         display_frame = annotate_robot_vision(
             cv2.cvtColor(rendered, cv2.COLOR_RGB2BGR),
-            self.decision,
+            decision,
         )
         encoded_ok, encoded = cv2.imencode(
             ".jpg",
@@ -114,27 +147,27 @@ class DuckminiWebController:
         )
         if not encoded_ok:
             raise RuntimeError("Unable to encode the virtual room frame.")
-        return (
-            encoded.tobytes(),
-            self.remaining_steps > 0 or self.ball_physics_active,
-            self.remaining_steps,
-        )
+        with self.lock:
+            self.ball_physics_active = ball_physics_active
+            remaining_steps = self.remaining_steps
+            active = remaining_steps > 0 or ball_physics_active
+        return encoded.tobytes(), active, remaining_steps
 
     def status(self) -> dict[str, object]:
-        return {
-            "ready": True,
-            "simulation": "MuJoCo virtual 3D room",
-            "simulation_initialized": self._env is not None,
-            "pending": False,
-            "active": self.remaining_steps > 0 or self.ball_physics_active,
-            "policy": "kinematic command control",
-            "decision": self.decision.copy(),
-        }
+        with self.lock:
+            return {
+                "ready": True,
+                "simulation": "MuJoCo virtual 3D room",
+                "simulation_initialized": self._env is not None,
+                "pending": False,
+                "active": self.remaining_steps > 0 or self.ball_physics_active,
+                "policy": "kinematic command control",
+                "decision": self.decision.copy(),
+            }
 
     def close(self) -> None:
-        with self.lock:
-            if self._env is not None:
-                self.simulation_thread.submit(self._close_simulation).result()
+        if self._env is not None:
+            self.simulation_thread.submit(self._close_simulation).result()
         self.simulation_thread.shutdown(wait=True)
 
     def _close_simulation(self) -> None:

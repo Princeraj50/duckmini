@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import base64
 import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -17,7 +18,7 @@ from duckmini.simulation.duckmini_env import (
     MAX_BALL_GROUND_FRICTION,
     MIN_BALL_GROUND_FRICTION,
 )
-from duckmini.web_server import DuckminiWebController
+from duckmini.web_server import MAX_ROOM_FRAME_BATCH, DuckminiWebController
 
 logger = logging.getLogger(__name__)
 DEFAULT_LOCAL_API_TOKEN = "local-dev-token"
@@ -204,6 +205,31 @@ def get_room_frame(request: Request) -> Response:
             "X-Steps-Remaining": str(remaining),
         },
     )
+
+
+@app.get("/api/room/frames")
+def get_room_frames(
+    request: Request,
+    count: int = Query(default=MAX_ROOM_FRAME_BATCH, ge=1, le=MAX_ROOM_FRAME_BATCH),
+) -> dict[str, object]:
+    _require_api_access(request)
+    _require_browser_origin(request)
+    try:
+        frames = _controller(request).next_room_frames(count)
+    except (RuntimeError, ValueError, IndexError) as exc:
+        logger.exception("Could not render a batch of virtual Duckmini room frames")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return {
+        "frames": [
+            {
+                "image": base64.b64encode(frame).decode("ascii"),
+                "active": active,
+                "remaining_steps": remaining,
+            }
+            for frame, active, remaining in frames
+        ]
+    }
 
 
 @app.post("/api/room/physics")
