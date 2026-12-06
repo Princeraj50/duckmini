@@ -15,9 +15,19 @@ export default async function handler(request, response) {
     return;
   }
 
-  const pathParts = Array.isArray(request.query.path)
+  let pathParts = Array.isArray(request.query.path)
     ? request.query.path
     : [request.query.path].filter(Boolean);
+  if (pathParts.length === 0) {
+    const requestUrl = new URL(request.url, `https://${request.headers.host || "localhost"}`);
+    if (requestUrl.pathname.startsWith("/api/")) {
+      pathParts = requestUrl.pathname
+        .slice("/api/".length)
+        .split("/")
+        .filter(Boolean)
+        .map(decodeURIComponent);
+    }
+  }
   const route = pathParts.map(encodeURIComponent).join("/");
   if (!route) {
     response.status(404).json({ detail: "API endpoint not found." });
