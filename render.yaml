@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: duckmini-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DUCKMINI_API_TOKEN
+        generateValue: true
+      - key: CORS_ALLOW_ORIGINS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

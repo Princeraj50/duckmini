@@ -17,7 +17,6 @@ import cv2
 import numpy as np
 
 from duckmini.agent.multimodal_agent import MultimodalRobotAgent
-from duckmini.gpu import gpu
 from duckmini.simulation.duckmini_env import DuckMiniEnv
 from duckmini.utils.safety import VALID_COMMANDS, validate_llm_response
 from duckmini.vision.gemini_vision import GeminiVisionReasoner
@@ -30,11 +29,6 @@ MAX_REQUEST_BYTES = 4 * 1024 * 1024
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
 SIMULATION_FRAMES_PER_COMMAND = 50
 ROOM_SIMULATION_FRAMES_PER_COMMAND = 50
-
-
-@gpu(duration=60)
-def run_inference(policy, observation):
-    return policy.predict(observation, deterministic=True)
 
 
 class SupersededCommandError(Exception):
@@ -93,7 +87,7 @@ class DuckminiWebController:
             raise FileNotFoundError(f"PPO policy file does not exist: {target}")
         from stable_baselines3 import PPO
 
-        policy = PPO.load(str(target), device="auto")
+        policy = PPO.load(str(target), device="cpu")
         if (
             policy.observation_space.shape != self.env.observation_space.shape
             or policy.action_space.shape != self.env.action_space.shape
@@ -170,7 +164,10 @@ class DuckminiWebController:
             self.decision = decision
             self.action = MultimodalRobotAgent.command_to_action(decision["command"])
             if self.policy is not None and decision["command"] != "stop":
-                policy_action, _ = run_inference(self.policy, self.observation)
+                policy_action, _ = self.policy.predict(
+                    self.observation,
+                    deterministic=True,
+                )
                 self.action = np.clip(
                     0.7 * self.action + 0.3 * policy_action,
                     -1.0,

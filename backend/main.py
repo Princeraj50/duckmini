@@ -43,10 +43,11 @@ CommandName = Literal[
 
 
 def _configured_origins() -> set[str]:
-    configured = os.getenv(
-        "CORS_ALLOW_ORIGINS",
-        DEFAULT_CORS_ALLOW_ORIGINS,
-    )
+    configured = os.getenv("CORS_ALLOW_ORIGINS", "").strip()
+    if os.getenv("RENDER") and not configured:
+        raise RuntimeError("Set CORS_ALLOW_ORIGINS in the Render environment.")
+    if not configured:
+        configured = DEFAULT_CORS_ALLOW_ORIGINS
     return {
         origin.strip().rstrip("/")
         for origin in configured.split(",")
@@ -56,8 +57,8 @@ def _configured_origins() -> set[str]:
 
 def _configured_api_token() -> str:
     api_token = os.getenv("DUCKMINI_API_TOKEN", "").strip()
-    if os.getenv("SPACE_ID") and not api_token:
-        raise RuntimeError("Set DUCKMINI_API_TOKEN in Hugging Face Space secrets.")
+    if os.getenv("RENDER") and not api_token:
+        raise RuntimeError("Set DUCKMINI_API_TOKEN in the Render environment.")
     if not api_token:
         logger.info("DUCKMINI_API_TOKEN is unset; using the local development token.")
         api_token = DEFAULT_LOCAL_API_TOKEN

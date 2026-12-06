@@ -1,16 +1,3 @@
----
-title: Duckmini Robotics API
-emoji: 🤖
-colorFrom: red
-colorTo: gray
-sdk: gradio
-sdk_version: 6.32.0
-python_version: '3.12'
-app_file: app.py
-pinned: false
-license: mit
----
-
 # Duckmini
 
 Duckmini pairs a two-legged MuJoCo simulation with a React control panel. Movement buttons and browser voice commands directly drive the robot inside a bounded 3D room; they do not depend on Gemini or webcam access. The webcam preview and the Gemini-assisted photo endpoint remain optional. This project does not control physical hardware.
@@ -20,7 +7,7 @@ Duckmini pairs a two-legged MuJoCo simulation with a React control panel. Moveme
 ```text
 backend/
   main.py                 FastAPI endpoints, CORS, request validation
-  requirements.txt        Hugging Face/Docker runtime dependencies
+  requirements.txt        Render backend dependencies
 frontend/
   api/[...path].js        Vercel server-side API proxy
   src/App.jsx             React landing page and browser controls
@@ -33,7 +20,8 @@ duckmini/
   simulation/             MuJoCo humanoid environment and PPO training
   vision/                 Gemini, camera, and compositor
   voice/                  sounddevice/wave microphone capture
-Dockerfile                Hugging Face Spaces container
+Dockerfile                Render backend container
+render.yaml               Render Blueprint configuration
 ```
 
 The backend uses Google's current `google-genai` SDK because the existing vision implementation calls `google.genai`; `google-generativeai` is a different, legacy SDK and is not API-compatible.
@@ -79,30 +67,26 @@ The browser uses the Web Speech API for its own microphone and maps simple movem
 
 The simulation runs safely with a deterministic command-to-action fallback when no policy is configured. To execute a compatible Stable-Baselines3 PPO policy, train the biped policy and set `DUCKMINI_PPO_PATH` to its checkpoint. The backend checks that the checkpoint observation and action shapes match `DuckMiniEnv` before loading it. The old `models/duckmini_ppo.zip` is not assumed to be compatible.
 
-## Deploy the backend to Hugging Face Spaces
+## Deploy the backend to Render
 
-1. Use the **Gradio** SDK with **ZeroGPU** hardware. ZeroGPU is available to eligible free personal accounts; Hugging Face requires a verified email and an account older than 30 days.
-2. Add these Space secrets/variables:
-   - `GEMINI_API_KEY` — a newly generated Gemini API key.
-   - `DUCKMINI_API_TOKEN` — a long random token shared with the Vercel server-side proxy.
-   - `CORS_ALLOW_ORIGINS` — comma-separated exact frontend origins, for example `https://your-site.vercel.app,https://www.example.com`.
-   - `DUCKMINI_PPO_PATH` — optional path to a compatible biped PPO checkpoint included in the container.
-3. The Space metadata selects `app.py`, which mounts the FastAPI backend in Gradio. `requirements.txt` installs the Gradio SDK dependencies, including `spaces` for the optional PPO inference function. Without a PPO checkpoint, the policy is skipped and the simulation continues using the command-to-action fallback.
+1. Push this repository to GitHub and create a Render **Web Service** from it, or use the included `render.yaml` Blueprint.
+2. Select the Docker runtime; Render builds the root `Dockerfile` and supplies the listening port through `PORT`.
+3. Configure `CORS_ALLOW_ORIGINS` with the exact Vercel production origin, such as `https://your-project.vercel.app`. Add any custom domain as another comma-separated origin.
+4. Render generates `DUCKMINI_API_TOKEN` through the Blueprint. Copy that value from the Render environment settings into Vercel's server-side `DUCKMINI_API_TOKEN`.
+5. Add `GEMINI_API_KEY` in Render only if Gemini-assisted camera requests are needed. `DUCKMINI_PPO_PATH` is optional.
 
-ZeroGPU only provides a GPU while the decorated PPO inference function runs; MuJoCo rendering and the rest of the backend remain CPU workloads. The Dockerfile is for a separate Docker deployment and does not provide ZeroGPU support.
-
-Do not upload `.env` or expose `DUCKMINI_API_TOKEN` in frontend build variables. The Space refuses to start without an API token when running in Hugging Face.
+The backend refuses to start on Render if `DUCKMINI_API_TOKEN` or `CORS_ALLOW_ORIGINS` is missing. Do not commit `.env` or put the token in a `VITE_` variable.
 
 ## Deploy the frontend to Vercel
 
-1. Import the repository in Vercel and set **Root Directory** to `frontend`.
+1. Import the GitHub repository in Vercel and set **Root Directory** to `frontend`.
 2. Vercel detects Vite and builds `dist/` using `npm run build`.
 3. Configure these Vercel server-side environment variables (not `VITE_` variables):
-   - `DUCKMINI_API_URL=https://your-space-name.hf.space`
-   - `DUCKMINI_API_TOKEN` — the same token configured in Space secrets.
-4. Add the exact Vercel production URL and any custom domain to the Space's `CORS_ALLOW_ORIGINS`.
+   - `DUCKMINI_API_URL=https://your-render-service.onrender.com`
+   - `DUCKMINI_API_TOKEN` — the same token configured in Render.
+4. Add the exact Vercel production URL and any custom domain to Render's `CORS_ALLOW_ORIGINS`.
 
-`frontend/api/[...path].js` proxies browser requests to the Space and attaches the token on the server, so the token and Gemini key are not bundled into React. Configure the Vercel function duration to accommodate Gemini inference; the API currently allows a 60-second Gemini request. Vercel plan limits may require a shorter inference timeout or a higher-duration plan.
+`frontend/api/[...path].js` proxies browser requests to Render and attaches the token on the server, so the token and Gemini key are not bundled into React. Configure the Vercel function duration to accommodate Gemini inference; the API currently allows a 60-second Gemini request. Vercel plan limits may require a shorter inference timeout or a higher-duration plan.
 
 ## Standalone MuJoCo preview
 

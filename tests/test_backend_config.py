@@ -14,10 +14,15 @@ class BackendConfigTests(unittest.TestCase):
                 {"http://127.0.0.1:5173", "http://localhost:5173"},
             )
 
-    def test_hugging_face_requires_an_explicit_api_token(self):
-        with patch.dict(os.environ, {"SPACE_ID": "duckmini"}, clear=True):
+    def test_render_requires_an_explicit_api_token(self):
+        with patch.dict(os.environ, {"RENDER": "true"}, clear=True):
             with self.assertRaisesRegex(RuntimeError, "DUCKMINI_API_TOKEN"):
                 _configured_api_token()
+
+    def test_render_requires_allowed_frontend_origins(self):
+        with patch.dict(os.environ, {"RENDER": "true"}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "CORS_ALLOW_ORIGINS"):
+                _configured_origins()
 
 
 if __name__ == "__main__":

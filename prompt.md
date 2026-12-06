@@ -14,13 +14,13 @@ Please provide:
 
 
 Act as a Full-Stack AI and Robotics Systems Engineer. I want to build and structure the complete production-ready codebase for my project "Duckmini" using the following architecture:
-- Backend: Python + FastAPI, configured to run on Hugging Face Spaces (listening on port 7860, with proper CORS middleware).
+- Backend: Python + FastAPI, configured to run as a Docker web service on Render (listening on Render's `PORT`, with proper CORS middleware).
 - Frontend: React / Vite responsive landing page with a futuristic dark obsidian & neon-red AI aesthetic (glassmorphism cards, clean glowing accents), ready for Vercel deployment.
 - Core AI/Robotics Logic: MuJoCo simulation loop, Stable-Baselines3 PPO policy execution, Gemini API multimodal vision reasoning (with frame compression to avoid timeouts), and voice command handling using `sounddevice` and Python's `wave` module (avoiding PyAudio/C++ build errors).
 
 Please generate:
 1. Directory structure separating `backend/` (FastAPI, agent logic, vision/audio handlers, simulation interface) and `frontend/` (React/Vite app).
-2. The core FastAPI `main.py` file configured for Hugging Face (port 7860) with endpoints for running simulation steps, handling voice commands, and processing camera frames via Gemini.
+2. The core FastAPI `main.py` file configured for Render with endpoints for running simulation steps, handling voice commands, and processing camera frames via Gemini.
 3. A `requirements.txt` containing only lightweight dependencies (fastapi, uvicorn, mujoco, gymnasium, stable-baselines3, google-generativeai, sounddevice, numpy, opencv-python-headless, pydantic).
 4. The frontend React files or Tailwind CSS styling instructions matching the high-end dark neon-red AI platform aesthetic.
-5. Clear instructions on how to structure the repository for deploying the backend to Hugging Face and the frontend to Vercel.
+5. Clear instructions on how to structure the repository for deploying the backend to Render and the frontend to Vercel.
